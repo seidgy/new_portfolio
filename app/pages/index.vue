@@ -1,1419 +1,578 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
-import { playSound } from '../utils/sound'
 import Lenis from 'lenis'
+import gsap from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { SplitText } from 'gsap/SplitText'
 
-const { locale } = useI18n()
+const { t, locale } = useI18n()
+const switchLocalePath = useSwitchLocalePath()
+const { cases, stats, playbooks, story, clients, email, links } = usePortfolio()
+const pt = computed(() => locale.value === 'pt')
 
-const isDark = ref(true)
-const sharedIsDark = useState('isDark', () => true)
+useHead({
+  htmlAttrs: { class: 'azu-root', lang: computed(() => (locale.value === 'pt' ? 'pt-BR' : 'en')) }
+})
 
-watch(sharedIsDark, (newVal) => {
-  isDark.value = newVal
-}, { immediate: true })
+const MOTIFS = [
+  'M0 0H100A100 100 0 0 1 0 100Z',
+  'M0 0H100L0 100Z',
+  'M0 100A50 50 0 0 1 100 100Z M0 0H100V18H0Z',
+  'M0 0H50V100H0Z M75 50A25 25 0 1 1 74.9 50Z'
+]
+// deterministic cover tiles for the case windows (8 × 5)
+const covers = Array.from({ length: 40 }, (_, i) => ({ m: (i * 7 + 3) % 4, r: ((i * 5) % 4) * 90, inv: (i * 3) % 5 < 2 }))
 
-interface ParallaxItem {
-  el: HTMLElement
-  initialTop: number
-  height: number
-  speed: number
+const heroMix = ref(1)
+
+const copied = ref(false)
+const copyEmail = async () => {
+  try { await navigator.clipboard.writeText(email) } catch {}
+  copied.value = true
+  setTimeout(() => (copied.value = false), 2200)
 }
 
-const email = ref('hello@amano.solutions')
-const parallaxItems = ref<ParallaxItem[]>([])
-let lenisInstance: Lenis | null = null
-let resizeListener: () => void
+const disciplines = computed(() => pt.value
+  ? ['Pesquisa', 'Design', 'Engenharia', 'Estratégia']
+  : ['Research', 'Design', 'Engineering', 'Strategy'])
 
-const copyEmail = () => {
-  navigator.clipboard.writeText(email.value)
-  playSound('success')
-  alert(locale.value === 'pt' ? 'E-mail copiado!' : 'Email copied!')
+let lenis: Lenis | null = null
+let mm: gsap.MatchMedia | null = null
+let tick: ((time: number) => void) | null = null
+const root = ref<HTMLElement | null>(null)
+
+const scrollOn = () => {
+  // with motion on, nudging past the trigger plays the intro; without it, just move down
+  if (lenis) lenis.scrollTo(8, { duration: 0.4 })
+  else window.scrollBy({ top: window.innerHeight * 0.9, behavior: 'smooth' })
 }
 
-const handleHover = () => {
-  playSound('hover')
-}
+onMounted(async () => {
+  gsap.registerPlugin(ScrollTrigger, SplitText)
+  await nextTick()
 
-const handleClick = () => {
-  playSound('click')
-}
+  mm = gsap.matchMedia()
+  mm.add('(prefers-reduced-motion: no-preference)', () => {
+    document.documentElement.classList.add('azu-motion')
 
-// Viewport-relative Scroll Parallax Logic (optimized: no bounding client queries on scroll!)
-const handleParallax = () => {
-  const scrolled = window.scrollY
-  const viewportHeight = window.innerHeight
+    lenis = new Lenis({ autoRaf: false, anchors: { offset: -64 } })
+    lenis.on('scroll', ScrollTrigger.update)
+    tick = (time: number) => lenis?.raf(time * 1000)
+    gsap.ticker.add(tick)
+    gsap.ticker.lagSmoothing(0)
 
-  parallaxItems.value.forEach((item) => {
-    // Current top/bottom relative to viewport
-    const relativeTop = item.initialTop - scrolled
-    const relativeBottom = relativeTop + item.height
-    
-    // Check if element is active in viewport
-    if (relativeTop < viewportHeight && relativeBottom > 0) {
-      // Calculate progress of element through viewport (0 at bottom, 1 at top)
-      const progress = (viewportHeight - relativeTop) / (viewportHeight + item.height)
-      
-      // Calculate offset shift (centered at progress 0.5)
-      // Base multiplier is 800 for high visual impact
-      const translation = (progress - 0.5) * item.speed * 800
-      
-      // Apply CSS transform
-      item.el.style.transform = `translateY(${translation.toFixed(2)}px)`
+    const q = gsap.utils.selector(root.value)
+
+    /* 1 — Hero: the name dissolves into the system, then one tile opens into the statement */
+    const stage = q('.hero-stage')[0] as HTMLElement
+    const state = { mix: 1 }
+    const tile = 36
+    const inset = (t = tile) => () => {
+      const r = stage.getBoundingClientRect()
+      const v = r.height / 2 - t / 2, hz = r.width / 2 - t / 2
+      return `inset(${v}px ${hz}px ${v}px ${hz}px)`
     }
-  })
-}
+    const statement = SplitText.create(q('.reveal-statement'), { type: 'words,lines', mask: 'lines' })
+    const cue = q('.scroll-cue')
+    const reveal = q('.hero-reveal')
 
-onMounted(() => {
-  // Load theme
-  const savedTheme = localStorage.getItem('theme')
-  if (savedTheme === 'light') {
-    sharedIsDark.value = false
-    document.documentElement.classList.add('light-theme')
-  }
-  nextTick(() => {
-    // Initialize Lenis smooth momentum scroll
-    lenisInstance = new Lenis({
-      duration: 1.2,
-      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)), // smooth easeOutExpo
-      orientation: 'vertical',
-      gestureOrientation: 'vertical',
-      smoothWheel: true,
+    // one authored sequence, played (not scrubbed) by the first scroll
+    const intro = gsap.timeline({ paused: true })
+      .to(cue, { autoAlpha: 0, y: 24, duration: 0.3, ease: 'power2.in' }, 0)
+      .to(state, { mix: 0, duration: 0.95, ease: 'power2.inOut', onUpdate: () => { heroMix.value = state.mix } }, 0)
+      .fromTo(reveal, { clipPath: inset(0) }, { clipPath: inset(), duration: 0.28, ease: 'back.out(2.2)', immediateRender: true }, 0.8)
+      .to(reveal, { clipPath: 'inset(0px 0px 0px 0px)', duration: 0.95, ease: 'expo.inOut' }, 1.12)
+      .fromTo(statement.lines, { yPercent: 105 }, { yPercent: 0, duration: 0.9, stagger: 0.09, ease: 'expo.out' }, 1.72)
+      .fromTo(q('.reveal-side > *'), { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, stagger: 0.08, ease: 'expo.out' }, 2.0)
+      .call(() => lenis?.start(), [], 2.1)
+
+    // the statement holds on screen for a short stretch before the page moves on
+    ScrollTrigger.create({ trigger: q('.hero')[0], start: 'top top+=64', end: '+=70%', pin: true })
+
+    // reloaded somewhere down the page: show the end state, don't replay or lock
+    if (window.scrollY > 2) intro.progress(1)
+    ScrollTrigger.create({
+      start: 2, end: 'max',
+      onEnter: () => {
+        if (intro.progress() === 1) return
+        if (intro.progress() === 0) intro.invalidate()
+        lenis?.stop()
+        intro.timeScale(1).play()
+      },
+      onLeaveBack: () => { lenis?.start(); intro.timeScale(1.8).reverse() }
     })
 
-    // Hook parallax updates directly to Lenis scroll ticks
-    lenisInstance.on('scroll', () => {
-      handleParallax()
+    /* 2 — Ribbon: disciplines run with the scroll, motifs turning as they pass */
+    const ribbonST = { trigger: q('.ribbon')[0], start: 'top bottom', end: 'bottom top', scrub: 0.6 }
+    gsap.to(q('.ribbon-track'), { xPercent: -50, ease: 'none', scrollTrigger: ribbonST })
+    gsap.to(q('.ribbon-mark'), { rotate: 360, ease: 'none', scrollTrigger: { ...ribbonST } })
+
+    /* 3 — Section titles set themselves character by character */
+    q('.split-title').forEach((el) => {
+      const s = SplitText.create(el, { type: 'chars,words', mask: 'words' })
+      gsap.from(s.chars, {
+        yPercent: 110, rotate: 8, duration: 1, ease: 'expo.out', stagger: 0.018,
+        scrollTrigger: { trigger: el, start: 'top 82%' }
+      })
     })
 
-    // Lenis loop animation frame
-    let rafId: number
-    function raf(time: number) {
-      lenisInstance?.raf(time)
-      rafId = requestAnimationFrame(raf)
-    }
-    rafId = requestAnimationFrame(raf)
-
-    // Elements query setup & static offset caching
-    const queryElements = () => {
-      const elements = document.querySelectorAll('.parallax-el')
-      
-      // Reset transforms temporarily to read natural layout offset tops
-      elements.forEach((el) => {
-        (el as HTMLElement).style.transform = 'none'
+    /* 4 — Cases: the wall opens tile by tile as you arrive; the number is earned */
+    q('.work').forEach((work, i) => {
+      const w = work as HTMLElement
+      gsap.to(w.querySelectorAll('.cover'), {
+        rotateY: 90, scale: 0.4, opacity: 0, ease: 'power2.in',
+        stagger: { grid: [5, 8], from: i % 2 ? 'end' : 'start', amount: 0.7 },
+        scrollTrigger: { trigger: w, start: 'top 78%', end: 'top 18%', scrub: 0.7 }
       })
-      
-      // Cache heights and document-relative positions
-      parallaxItems.value = Array.from(elements).map((el) => {
-        const htmlEl = el as HTMLElement
-        const rect = htmlEl.getBoundingClientRect()
-        return {
-          el: htmlEl,
-          initialTop: rect.top + window.scrollY,
-          height: rect.height,
-          speed: parseFloat(htmlEl.getAttribute('data-parallax-speed') || '0.1')
-        }
+      gsap.fromTo(w.querySelector('.work-window img'), { scale: 1.25 }, {
+        scale: 1, ease: 'none',
+        scrollTrigger: { trigger: w, start: 'top bottom', end: 'bottom top', scrub: true }
       })
-      
-      // Initial render frame
-      handleParallax()
+      const title = SplitText.create(w.querySelector('.work-title'), { type: 'lines', mask: 'lines' })
+      gsap.from([w.querySelector('.work-client'), ...title.lines, w.querySelector('.work-desc'), w.querySelector('.work-meta')], {
+        yPercent: 100, opacity: 0, duration: 1.1, ease: 'expo.out', stagger: 0.07,
+        scrollTrigger: { trigger: w, start: 'top 55%' }
+      })
+      const kpi = w.querySelector('.kpi-num') as HTMLElement | null
+      if (kpi?.dataset.from && kpi.dataset.to) {
+        const o = { v: parseFloat(kpi.dataset.from) }
+        const to = parseFloat(kpi.dataset.to)
+        const dec = kpi.dataset.dec ? parseInt(kpi.dataset.dec) : 0
+        const suf = kpi.dataset.suffix || ''
+        kpi.textContent = o.v.toFixed(dec) + suf
+        gsap.to(o, {
+          v: to, duration: 2.2, ease: 'power3.out',
+          scrollTrigger: { trigger: w, start: 'top 45%' },
+          onUpdate: () => { kpi.textContent = o.v.toFixed(dec) + suf }
+        })
+      }
+    })
+
+    /* 5 — Stats: each module is laid tile by tile, then the figure lands */
+    q('.mod').forEach((m) => {
+      const el = m as HTMLElement
+      gsap.timeline({ scrollTrigger: { trigger: el, start: 'top 85%' } })
+        .from(el.querySelectorAll('.mod-tile'), { scale: 0, rotate: -90, duration: 0.6, ease: 'back.out(1.6)', stagger: { grid: [4, 4], from: 'random', amount: 0.45 } })
+        .from(el.querySelector('dd'), { yPercent: 60, opacity: 0, duration: 0.8, ease: 'expo.out' }, '-=0.3')
+        .from(el.querySelector('dt'), { opacity: 0, duration: 0.5 }, '-=0.5')
+    })
+
+    /* 6 — Playbook marks turn with the scroll: the same module, re-read */
+    q('.play-mark').forEach((mk, i) => {
+      gsap.fromTo(mk, { rotate: -180 + i * 45 }, {
+        rotate: 90 * (i + 1), ease: 'none',
+        scrollTrigger: { trigger: mk, start: 'top bottom', end: 'bottom top', scrub: 0.8 }
+      })
+    })
+
+    /* 7 — About: the argument is read into place, word by word */
+    const aboutEl = q('.about-intro')[0]
+    const about = SplitText.create(aboutEl, { type: 'words' })
+    gsap.fromTo(about.words, { color: '#B7C3DD' }, {
+      color: '#0B1430', stagger: 0.1, ease: 'none',
+      scrollTrigger: { trigger: aboutEl, start: 'top 80%', end: 'bottom 40%', scrub: true }
+    })
+    gsap.from(q('.about-steps li'), {
+      yPercent: 30, opacity: 0, duration: 1, ease: 'expo.out', stagger: 0.12,
+      scrollTrigger: { trigger: q('.about-steps')[0], start: 'top 80%' }
+    })
+
+    /* 8 — Contact: the glazed block opens from its centre */
+    gsap.from(q('.contact-block'), {
+      clipPath: 'inset(50% 50% 50% 50%)', duration: 1.2, ease: 'expo.inOut',
+      scrollTrigger: { trigger: q('.contact')[0], start: 'top 60%' }
+    })
+
+    document.fonts?.ready.then(() => ScrollTrigger.refresh())
+
+    return () => {
+      document.documentElement.classList.remove('azu-motion')
+      if (tick) gsap.ticker.remove(tick)
+      lenis?.destroy(); lenis = null
     }
-
-    queryElements()
-    // Redundant trigger to ensure lazy images and layouts are fully settled
-    setTimeout(queryElements, 300)
-
-    // Sync on resize
-    resizeListener = queryElements
-    window.addEventListener('resize', resizeListener)
   })
 })
 
 onUnmounted(() => {
-  if (lenisInstance) {
-    lenisInstance.destroy()
-    lenisInstance = null
-  }
-  if (resizeListener) {
-    window.removeEventListener('resize', resizeListener)
-  }
+  mm?.revert()
 })
 </script>
 
 <template>
-  <div class="portfolio-page">
-    
-    <!-- 01 HERO SECTION (Minimalist, System-thinking, bold) -->
-    <section id="home" class="section-home">
-      <div class="hero-grid">
-        <!-- Left: Engineering & Design -->
-        <div class="hero-left-col parallax-el" data-parallax-speed="0.12">
-          <div class="title-meta">
-            <span class="sub">{{ $t('hero.sub') }}</span>
-            <span class="desc font-mono">{{ $t('hero.desc') }}</span>
-          </div>
-        </div>
-
-        <!-- Right: Professional bio -->
-        <div class="hero-right-col font-mono parallax-el" data-parallax-speed="-0.08">
-          <p class="bio-paragraph">
-            {{ $t('hero.bio') }}
-          </p>
-        </div>
-
-        <!-- Bottom: Giant kinetic title -->
-        <div class="hero-bottom-statement parallax-el" data-parallax-speed="0.06">
-          <h2>
-            <span>{{ $t('hero.bring') }}</span><br />
-            <span class="highlight">{{ $t('hero.craftEng') }}</span><br />
-            <span>{{ $t('hero.toProducts') }}</span>
-          </h2>
-        </div>
+  <div ref="root" class="azu">
+    <a class="skip" href="#obras">{{ pt ? 'Pular para os cases' : 'Skip to work' }}</a>
+    <header class="hd">
+      <a href="#top" class="hd-logo" aria-label="Amano"><img src="/images/logo.svg" alt="amano." width="96" height="24" /></a>
+      <nav class="hd-nav" :aria-label="pt ? 'Seções' : 'Sections'">
+        <a href="#obras">{{ t('nav.work') }}</a>
+        <a href="#sistema">{{ t('nav.services') }}</a>
+        <a href="#sobre">{{ t('nav.about') }}</a>
+        <a href="#contato">{{ t('nav.contact') }}</a>
+      </nav>
+      <div class="hd-end">
+        <NuxtLink :to="switchLocalePath(pt ? 'en' : 'pt')" class="hd-lang">{{ pt ? 'EN' : 'PT' }}</NuxtLink>
+        <a :href="`mailto:${email}`" class="hd-cta">{{ pt ? 'Fale comigo' : 'Get in touch' }}</a>
       </div>
+    </header>
 
-      <!-- Scroll link -->
-      <div class="hero-scroll-indicator">
-        <a href="#work" class="explore-link font-mono" @mouseenter="handleHover" @click="handleClick">
-          {{ $t('hero.scrollLink') }}
-        </a>
-      </div>
-    </section>
+    <main id="top">
+      <!-- HERO — the name is set in the system's own modules -->
+      <section class="hero">
+        <div class="hero-stage">
+          <div class="hero-field">
+          <TileCanvas class="hero-canvas" :lines="['Seidgy', 'Amano']" :mix="heroMix" :tile="36" :ambient="heroMix > 0.99" />
+          <h1 class="sr-only">Seidgy Amano — {{ t('hero.sub') }}</h1>
 
-    <!-- 02 SELECTED WORK SECTION (Asymmetric grid, editorial layout) -->
-    <section id="work" class="section-work">
-      <div class="section-header">
-        <span class="section-num font-mono">{{ $t('work.title') }}</span>
-      </div>
-
-      <!-- Widescreen Asymmetrical Project Showcase -->
-      <div class="asymmetric-work-grid">
-        <!-- Row 1 Left: Pelando (7 columns) -->
-        <article class="project-span-7 parallax-el" data-parallax-speed="-0.05">
-          <div class="project-link-card">
-            <div class="project-canvas pelando-bg">
-              <span class="canvas-tag font-mono">UX RESEARCH</span>
-              <img 
-                :src="locale === 'pt' ? '/images/pelando_mockup_pt.jpg' : '/images/pelando_mockup_en.jpg'" 
-                alt="Pelando App Case Study" 
-                class="project-canvas-img" 
-              />
-              <div class="canvas-kpi font-mono">1.3★ → 4.7★</div>
-            </div>
-            
-            <div class="project-meta">
-              <h3 class="project-title">{{ $t('work.pelando.title') }}</h3>
-              <p class="project-desc">{{ $t('work.pelando.desc') }}</p>
-              
-              <div class="project-tags">
-                <span class="tag">{{ $t('tags.research') }}</span>
-                <span class="tag">{{ $t('tags.strategy') }}</span>
-                <span class="tag">{{ $t('tags.analytics') }}</span>
-              </div>
-              
-              <a href="#contact" class="ask-link" @click="handleClick">{{ $t('work.askLink') }}</a>
-            </div>
-          </div>
-        </article>
-
-        <!-- Row 1 Right: Harvard & NYU (5 columns) -->
-        <article class="project-span-5 parallax-el" data-parallax-speed="0.05">
-          <div class="project-link-card">
-            <div class="project-canvas institutions-bg">
-              <span class="canvas-tag font-mono">{{ $t('work.institutions.tag') }}</span>
-              <img 
-                src="/images/institutions_mockup.jpg" 
-                alt="Websites for World-Class Institutions Case Study" 
-                class="project-canvas-img" 
-              />
-              <div class="canvas-kpi font-mono">Websites</div>
-            </div>
-            
-            <div class="project-meta">
-              <h3 class="project-title">{{ $t('work.institutions.title') }}</h3>
-              <p class="project-desc">{{ $t('work.institutions.desc') }}</p>
-              
-              <div class="project-tags">
-                <span class="tag">{{ $t('tags.engineering') }}</span>
-                <span class="tag">{{ $t('tags.performance') }}</span>
-                <span class="tag">{{ $t('tags.cms') }}</span>
-              </div>
-              
-              <a href="#contact" class="ask-link" @click="handleClick">{{ $t('work.askLink') }}</a>
-            </div>
-          </div>
-        </article>
-
-        <!-- Row 2 Left: STF (5 columns) -->
-        <article class="project-span-5 parallax-el" data-parallax-speed="0.04">
-          <div class="project-link-card">
-            <div class="project-canvas stf-bg">
-              <span class="canvas-tag font-mono">{{ $t('work.stf.tag') }}</span>
-              <img 
-                :src="locale === 'pt' ? '/images/stf_mockup_pt.jpg' : '/images/stf_mockup_en.jpg'" 
-                alt="STF Accessibility Case Study" 
-                class="project-canvas-img stf-img" 
-              />
-              <div class="canvas-kpi font-mono">{{ $t('work.stf.kpi') }}</div>
-            </div>
-            
-            <div class="project-meta">
-              <h3 class="project-title">{{ $t('work.stf.title') }}</h3>
-              <p class="project-desc">{{ $t('work.stf.desc') }}</p>
-              
-              <div class="project-tags">
-                <span class="tag">{{ $t('tags.ux') }}</span>
-                <span class="tag">{{ $t('tags.accessibility') }}</span>
-                <span class="tag">{{ $t('tags.designSystem') }}</span>
-              </div>
-              
-              <a href="#contact" class="ask-link" @click="handleClick">{{ $t('work.askLink') }}</a>
-            </div>
-          </div>
-        </article>
-
-        <!-- Row 2 Right: Banco do Brasil (7 columns) -->
-        <article class="project-span-7 parallax-el" data-parallax-speed="-0.04">
-          <div class="project-link-card">
-            <div class="project-canvas bb-bg">
-              <span class="canvas-tag font-mono">{{ $t('tags.strategy') }}</span>
-              <img 
-                src="/images/bb_mockup.jpg" 
-                alt="Banco do Brasil Case Study" 
-                class="project-canvas-img" 
-              />
-              <div class="canvas-kpi font-mono">60M+ Users</div>
-            </div>
-            
-            <div class="project-meta">
-              <h3 class="project-title">{{ $t('work.bb.title') }}</h3>
-              <p class="project-desc">{{ $t('work.bb.desc') }}</p>
-              
-              <div class="project-tags">
-                <span class="tag">{{ $t('tags.researchOps') }}</span>
-                <span class="tag">{{ $t('tags.strategy') }}</span>
-                <span class="tag">{{ $t('tags.workshops') }}</span>
-              </div>
-              
-              <a href="#contact" class="ask-link" @click="handleClick">{{ $t('work.askLink') }}</a>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <!-- TRUSTED BY LOGOS -->
-      <div class="trusted-by-container">
-        <span class="trusted-title font-mono">{{ $t('trustedBy') }}</span>
-        <div class="logo-list">
-          <img :src="`/images/harvard_logo${isDark ? '' : '-light'}.png`" alt="Harvard" class="trusted-logo" :class="{ 'trusted-logo--light': !isDark  }" @mouseenter="handleHover" />
-          <img :src=  "`/images/facebook_logo${isDark ? '' : '-light'}.png`" alt="Facebook" class="trusted-logo" :class="{ 'trusted-logo--light': !isDark  }" @mouseenter="handleHover" />
-          <img :src="`/images/unicef_logo${isDark ? '' : '-light'}.png`" alt="UNICEF" class="trusted-logo" :class="{ 'trusted-logo--light': !isDark  }" @mouseenter="handleHover" />
-          <img :src="`/images/nyu_logo${isDark ? '' : '-light'}.png`" alt="NYU" class="trusted-logo" :class="{ 'trusted-logo--light': !isDark  }" @mouseenter="handleHover" />
-          <img :src="`/images/bb_logo${isDark ? '' : '-light'}.png`" alt="Banco do Brasil" class="trusted-logo" :class="{ 'trusted-logo--light': !isDark  }" @mouseenter="handleHover" />
-          <img :src="`/images/stf_logo${isDark ? '' : '-light'}.png`" alt="STF" class="trusted-logo" :class="{ 'trusted-logo--light': !isDark  }" @mouseenter="handleHover" />
-        </div>
-      </div>
-    </section>
-
-    <!-- 03 SERVICES SECTION (WHITE BAND, INVERTS ON LIGHT THEME) -->
-    <section id="services" class="section-services">
-      <div class="services-wrapper">
-        <div class="profile-photo-col parallax-el" data-parallax-speed="0.08">
-          <div class="photo-container">
-            <img src="/images/avatar.svg" alt="Seidgy Amano" class="profile-img" />
-          </div>
-        </div>
-        
-        <div class="profile-text-col">
-          <span class="services-num font-mono">{{ $t('services.title') }}</span>
-          <h2 class="profile-title">{{ $t('services.subtitle') }}</h2>
-          <p class="profile-desc">
-            {{ $t('services.desc') }}
-          </p>
-        </div>
-
-        <div class="profile-stats-col parallax-el" data-parallax-speed="-0.08">
-          <div class="stat-item">
-            <span class="stat-val">15+</span>
-            <span class="stat-lbl font-mono">{{ $t('services.stats.years') }}</span>
-            <span class="stat-sub">{{ $t('services.stats.buildingDesc') }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-val">7+</span>
-            <span class="stat-lbl font-mono">{{ $t('services.stats.years') }}</span>
-            <span class="stat-sub">{{ $t('services.stats.leadingDesc') }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-val">{{ $t('services.stats.millions') }}</span>
-            <span class="stat-lbl font-mono">{{ $t('services.stats.ofUsers') }}</span>
-            <span class="stat-sub">{{ $t('services.stats.impactedDesc') }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-val">{{ $t('services.stats.latam') }}</span>
-            <span class="stat-lbl font-mono">{{ $t('services.stats.experience') }}</span>
-            <span class="stat-sub">{{ $t('services.stats.culturesDesc') }}</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 04 PLAYBOOKS SECTION -->
-    <section id="playbooks" class="section-playbooks">
-      <div class="section-header ">
-        <span class="section-num font-mono">{{ $t('playbooks.title') }}</span>
-        <h2 class="section-title">{{ $t('playbooks.subtitle') }}</h2>
-      </div>
-
-      <div class="playbooks-grid">
-        <div 
-          class="playbook-card glass-card parallax-el"
-          data-parallax-speed="-0.06"
-          @mouseenter="handleHover"
-        >
-          <span class="num font-mono">01 /</span>
-          <h3>{{ $t('playbooks.item1.title') }}</h3>
-          <p>{{ $t('playbooks.item1.desc') }}</p>
-        </div>
-        
-        <div 
-          class="playbook-card glass-card parallax-el"
-          data-parallax-speed="0.06"
-          @mouseenter="handleHover"
-        >
-          <span class="num font-mono">02 /</span>
-          <h3>{{ $t('playbooks.item2.title') }}</h3>
-          <p>{{ $t('playbooks.item2.desc') }}</p>
-        </div>
-        
-        <div 
-          class="playbook-card glass-card parallax-el"
-          data-parallax-speed="-0.04"
-          @mouseenter="handleHover"
-        >
-          <span class="num font-mono">03 /</span>
-          <h3>{{ $t('playbooks.item3.title') }}</h3>
-          <p>{{ $t('playbooks.item3.desc') }}</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 05 ABOUT SECTION -->
-    <section id="about" class="section-about">
-      <div class="section-header">
-        <span class="section-num font-mono">{{ $t('about.title') }}</span>
-      </div>
-      
-      <div class="about-story">
-        <h2 class="story-title">{{ $t('about.subtitle') }}</h2>
-        <p class="story-intro">
-          {{ $t('about.desc') }}
-        </p>
-
-        <div class="story-timeline">
-          <div class="story-step">
-            <div class="step-marker">
-              <span class="marker-dot"></span>
-              <span class="marker-line"></span>
-            </div>
-            <div class="step-content">
-              <h3>{{ $t('about.step1.title') }}</h3>
-              <p>{{ $t('about.step1.desc') }}</p>
-            </div>
-          </div>
-
-          <div class="story-step">
-            <div class="step-marker">
-              <span class="marker-dot"></span>
-              <span class="marker-line"></span>
-            </div>
-            <div class="step-content">
-              <h3>{{ $t('about.step2.title') }}</h3>
-              <p>{{ $t('about.step2.desc') }}</p>
-            </div>
-          </div>
-
-          <div class="story-step">
-            <div class="step-marker">
-              <span class="marker-dot"></span>
-            </div>
-            <div class="step-content">
-              <h3>{{ $t('about.step3.title') }}</h3>
-              <p>{{ $t('about.step3.desc') }}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 06 CONTACT SECTION -->
-    <section id="contact" class="section-contact">
-      <div class="contact-box font-mono">
-        <span class="section-num">{{ $t('contact.title') }}</span>
-        <h2 class="contact-title parallax-el" data-parallax-speed="0.1">
-          <span>{{ $t('contact.subtitle.line1') }}</span><br />
-          <span>{{ $t('contact.subtitle.line2') }}</span><br />
-          <span>{{ $t('contact.subtitle.line3') }}</span><br />
-          <span class="highlight">{{ $t('contact.subtitle.line4') }}</span>
-        </h2>
-        
-        <p class="contact-desc">
-          {{ $t('contact.desc') }}
-        </p>
-
-        <div class="email-container">
-          <button 
-            class="email-btn" 
-            @mouseenter="handleHover" 
-            @click="copyEmail" 
-            aria-label="Copy Email"
-          >
-            <span class="email-text">{{ email }}</span>
-            <span class="copy-badge">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-              </svg>
+          <button type="button" class="scroll-cue" @click="scrollOn">
+            <span class="cue-in">
+              <span class="cue-track" aria-hidden="true">
+                <span class="cue-slot" /><span class="cue-slot" /><span class="cue-slot" />
+                <svg class="cue-tile" viewBox="0 0 100 100"><path :d="MOTIFS[0]" /></svg>
+              </span>
+              <span class="cue-label">{{ pt ? 'Role para explorar' : 'Scroll to explore' }}</span>
             </span>
           </button>
-        </div>
+          </div>
 
-        <div class="contact-details">
-          <!--<div class="detail-item">
-            <span class="lbl">{{ $t('contact.locationLabel') }}</span>
-            <span class="val">{{ $t('contact.locationValue') }}</span>
-          </div>-->
-          <div class="detail-item">
-            <span class="lbl">{{ $t('contact.socialLabel') }}</span>
-            <span class="val links">
-              <a href="https://linkedin.com/in/seidgy" target="_blank" rel="noopener" @mouseenter="handleHover" @click="handleClick">LinkedIn</a> / 
-              <a href="https://github.com/seidgy" target="_blank" rel="noopener" @mouseenter="handleHover" @click="handleClick">GitHub</a>
-            </span>
+          <!-- one tile opens into the statement -->
+          <div class="hero-reveal">
+            <p class="reveal-statement">
+              {{ t('hero.bring') }} <em>{{ t('hero.craftEng') }}</em> {{ t('hero.toProducts') }}.
+            </p>
+            <div class="reveal-side">
+              <p>{{ t('hero.bio') }}</p>
+              <a href="#obras" class="btn btn--light">{{ pt ? 'Ver os cases' : 'See the work' }} ↓</a>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
+      <!-- RIBBON -->
+      <div class="ribbon" aria-hidden="true">
+        <div class="ribbon-track">
+          <template v-for="n in 4" :key="n">
+            <span v-for="(d, i) in disciplines" :key="`${n}-${d}`" class="ribbon-item">
+              {{ d }}
+              <svg class="ribbon-mark" viewBox="0 0 100 100"><path :d="MOTIFS[i % 4]" /></svg>
+            </span>
+          </template>
+        </div>
+      </div>
+
+      <!-- WORKS -->
+      <section id="obras" class="works">
+        <h2 class="sec-title split-title">{{ pt ? 'Problemas reais. Impacto real.' : 'Real problems. Real impact.' }}</h2>
+
+        <article v-for="(c, i) in cases" :key="c.id" class="work" :class="{ 'work--flip': i % 2 === 1 }">
+          <div class="work-wall">
+            <TilePanel :cols="8" :rows="6" :seed="31 + i * 13" :density="0.74" class="work-tiles" />
+            <figure class="work-window">
+              <img :src="c.image" :alt="c.title" width="1024" height="682" loading="lazy" />
+              <div class="covers" aria-hidden="true">
+                <span v-for="(cv, k) in covers" :key="k" class="cover" :class="{ inv: cv.inv }">
+                  <svg viewBox="0 0 100 100" :style="{ transform: `rotate(${cv.r}deg)` }"><path :d="MOTIFS[cv.m]" /></svg>
+                </span>
+              </div>
+            </figure>
+          </div>
+          <div class="work-text">
+            <p class="work-client">{{ c.client }} <span>· {{ c.discipline }}</span></p>
+            <h3 class="work-title">{{ c.title }}</h3>
+            <p class="work-desc">{{ c.desc }}</p>
+            <div class="work-meta">
+              <p class="work-kpi">
+                <s v-if="c.kpiFrom">{{ c.kpiFrom }}</s>
+                <span v-if="c.id === 'pelando'" class="kpi-num" data-from="1.3" data-to="4.7" data-dec="1" data-suffix="★">{{ c.kpiTo }}</span>
+                <span v-else-if="c.id === 'bb'" class="kpi-num" data-from="0" data-to="60" data-suffix="M+">{{ c.kpiTo }}</span>
+                <span v-else class="kpi-num">{{ c.kpiTo }}</span>
+                <small>{{ c.kpiLabel }}</small>
+              </p>
+              <ul class="work-tags"><li v-for="tg in c.tags" :key="tg">{{ tg }}</li></ul>
+              <a :href="`mailto:${email}?subject=${encodeURIComponent(c.client)}`" class="work-ask">{{ t('work.askLink') }}</a>
+            </div>
+          </div>
+        </article>
+
+        <div class="clients">
+          <p>{{ t('trustedBy') }}</p>
+          <ul><li v-for="cl in clients" :key="cl.file"><img :src="`/images/${cl.file}_logo-light.png`" :alt="cl.name" height="26" loading="lazy" /></li></ul>
+        </div>
+      </section>
+
+      <!-- SYSTEM -->
+      <section id="sistema" class="system">
+        <div class="system-head">
+          <h2 class="split-title">{{ t('services.subtitle') }}</h2>
+          <p>{{ t('services.desc') }}</p>
+        </div>
+        <dl class="mods">
+          <div v-for="(s, i) in stats" :key="s.sub" class="mod">
+            <div class="mod-grid" aria-hidden="true">
+              <span v-for="k in 16" :key="k" class="mod-tile" :class="{ on: (k + i * 3) % 5 === 0 }">
+                <svg viewBox="0 0 100 100" :style="{ transform: `rotate(${((k + i) % 4) * 90}deg)` }"><path :d="MOTIFS[(k + i) % 4]" /></svg>
+              </span>
+            </div>
+            <dd>{{ s.value }}</dd>
+            <dt><strong>{{ s.label }}</strong> {{ s.sub }}</dt>
+          </div>
+        </dl>
+
+        <h2 class="system-sub split-title">{{ t('playbooks.subtitle') }}</h2>
+        <div class="plays">
+          <article v-for="(p, i) in playbooks" :key="p.title" class="play">
+            <svg class="play-mark" viewBox="0 0 100 100" aria-hidden="true"><path :d="MOTIFS[i]" /></svg>
+            <h3>{{ p.title }}</h3>
+            <p>{{ p.desc }}</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ABOUT -->
+      <section id="sobre" class="about">
+        <h2 class="split-title">{{ t('about.subtitle') }}</h2>
+        <p class="about-intro">{{ t('about.desc') }}</p>
+        <ol class="about-steps">
+          <li v-for="(s, i) in story" :key="s.title">
+            <svg viewBox="0 0 100 100" aria-hidden="true"><path :d="MOTIFS[i + 1]" /></svg>
+            <h3>{{ s.title }}</h3>
+            <p>{{ s.desc }}</p>
+          </li>
+        </ol>
+      </section>
+
+      <!-- CONTACT -->
+      <section id="contato" class="contact">
+        <TileCanvas class="contact-canvas" :mix="0" :tile="44" :intro="false" :seed="2024" />
+        <div class="contact-block">
+          <h2>{{ t('contact.subtitle.line1') }} {{ t('contact.subtitle.line2') }} {{ t('contact.subtitle.line3') }} <em>{{ t('contact.subtitle.line4') }}</em></h2>
+          <p>{{ t('contact.desc') }}</p>
+          <a :href="`mailto:${email}`" class="contact-mail">{{ email }}</a>
+          <div class="contact-row">
+            <button type="button" class="btn btn--blue" @click="copyEmail">{{ copied ? (pt ? 'Copiado' : 'Copied') : (pt ? 'Copiar e-mail' : 'Copy email') }}</button>
+            <span class="sr-only" aria-live="polite">{{ copied ? (pt ? 'E-mail copiado' : 'Email copied') : '' }}</span>
+            <a v-for="l in links" :key="l.href" :href="l.href" target="_blank" rel="noopener" class="contact-link">{{ l.label }} ↗</a>
+          </div>
+        </div>
+      </section>
+      <footer class="foot">© {{ new Date().getFullYear() }} Seidgy Amano · amano.solutions</footer>
+    </main>
   </div>
 </template>
 
+<style lang="scss">
+html.azu-root.lenis-stopped { overflow: hidden; }
+html.azu-root, html.azu-root body { overflow-x: clip; background: #F5F7FA; color: #0B1430; scroll-behavior: auto; }
+html.azu-root ::selection { background: #0E3A8C; color: #F5F7FA; }
+html.azu-root ::-webkit-scrollbar-track { background: #F5F7FA; }
+html.azu-root ::-webkit-scrollbar-thumb { background: #0E3A8C; border-radius: 0; }
+</style>
+
 <style lang="scss" scoped>
-.section-header {
-  margin-bottom: 30px;
-}
-.portfolio-page {
-  padding: 0 var(--space-48);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-128);
-  padding-bottom: 80px; // space for bottom telemetry bar
-  overflow: hidden; // prevents horizontal scrollbars during parallax transforms
-  
-  @include respond-to(mobile) {
-    padding: 0 var(--space-24);
-    gap: var(--space-64);
-    padding-bottom: 60px;
-  }
-}
+$blue: #0E3A8C;
+$blue-deep: #0A2A66;
+$glaze: #F5F7FA;
+$grout: #D9DEE8;
+$ink: #0B1430;
+$gold: #E9B21A;
+$muted: #3A4466;
+$ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-// Parallax elements transition
-.parallax-el {
-  will-change: transform;
-  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1);
-  
-  // Disable animation on devices that prefer reduced motion for accessibility
-  @media (prefers-reduced-motion: reduce) {
-    transform: none !important;
-    transition: none !important;
-  }
+.azu {
+  font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+  font-optical-sizing: auto;
+  --gut: clamp(20px, 4vw, 64px);
+  :focus-visible { outline: 3px solid $gold; outline-offset: 3px; }
+  em { font-style: normal; color: $gold; }
 }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: 12px; top: -80px; z-index: 300; background: $ink; color: $glaze; padding: 10px 14px; &:focus { top: 12px; } }
 
-// 01 HERO SECTION
-.section-home {
-  min-height: calc(100vh - 100px);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding-top: var(--space-48);
-  position: relative;
+/* header */
+.hd {
+  position: fixed; inset: 0 0 auto; z-index: 100; height: 64px; padding: 0 var(--gut);
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  background: $glaze; border-bottom: 2px solid $grout;
+  @media (max-width: 767px) { grid-template-columns: 1fr auto; }
 }
+.hd-logo img { height: 22px; width: auto; }
+.hd-nav { display: flex; gap: 2px;
+  a { padding: 8px 14px; font-weight: 600; font-size: 0.9375rem; border-radius: 999px; transition: background .25s, color .25s;
+    &:hover { background: $blue; color: $glaze; } }
+  @media (max-width: 767px) { display: none; }
+}
+.hd-end { justify-self: end; display: flex; gap: 8px; align-items: center; }
+.hd-lang { min-width: 44px; height: 40px; display: grid; place-items: center; font-weight: 700; border: 2px solid $grout; transition: border-color .2s; &:hover { border-color: $blue; } }
+.hd-cta { height: 40px; padding: 0 16px; display: inline-flex; align-items: center; background: $blue; color: $glaze; font-weight: 700; transition: background .2s; &:hover { background: $blue-deep; } }
 
-.hero-grid {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: var(--space-24);
-  align-items: flex-start;
-  text-align: left;
+.btn { min-height: 44px; padding: 0 20px; display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.9375rem; border-radius: 999px; transition: background .25s, color .25s, transform .25s $ease;
+  &:active { transform: scale(.97); }
+  svg { transition: transform .6s $ease; }
+  &:hover svg { transform: rotate(180deg); }
+  &--blue { background: $blue; color: $glaze; &:hover { background: $ink; } }
+  &--light { background: $glaze; color: $blue; &:hover { background: $gold; color: $ink; } }
 }
 
-.hero-left-col {
-  grid-column: span 6;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-32);
-
-  @include respond-to(mobile) {
-    grid-column: span 12;
-  }
+/* HERO */
+main { padding-top: 64px; }
+.hero { position: relative; }
+.hero-stage { position: relative; width: 100%; contain: layout paint; overflow: hidden; background: $grout; }
+.hero-field { position: relative; height: calc(100svh - 64px); min-height: 520px; }
+.hero-canvas { position: absolute; inset: 0; }
+.scroll-cue {
+  position: absolute; z-index: 2; left: 0; right: 0; bottom: clamp(20px, 4vh, 40px); margin-inline: auto; width: max-content;
+  cursor: pointer;
+}
+.cue-in {
+  display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 8px 20px 8px 10px;
+  background: $glaze; border: 2px solid $grout; border-radius: 999px;
+  font-weight: 700; font-size: 0.9375rem; color: $blue;
+  box-shadow: 0 18px 40px -24px rgba(11, 20, 48, .55);
+  transition: border-color .25s, background .25s;
+  animation: cue-enter 1s $ease 1.1s both;
+}
+.scroll-cue:hover .cue-in { border-color: $blue; }
+.cue-track {
+  position: relative; display: grid; grid-template-rows: repeat(3, 10px); gap: 2px; width: 10px;
+  padding: 3px; box-sizing: content-box; background: $grout; border-radius: 999px;
+}
+.cue-slot { width: 10px; height: 10px; background: $glaze; border-radius: 2px; }
+.cue-tile {
+  position: absolute; left: 3px; top: 3px; width: 10px; height: 10px;
+  path { fill: $blue; }
+  animation: cue-drop 1.8s cubic-bezier(.65, 0, .35, 1) infinite;
+}
+@keyframes cue-enter { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes cue-drop {
+  0% { transform: translateY(0) rotate(0); opacity: 0; }
+  12% { opacity: 1; }
+  33% { transform: translateY(12px) rotate(90deg); }
+  66% { transform: translateY(24px) rotate(180deg); opacity: 1; }
+  88%, 100% { transform: translateY(24px) rotate(180deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cue-in { animation: none; }
+  .cue-tile { animation: none; transform: translateY(12px); }
 }
 
-.title-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-
-  .sub {
-    font-family: var(--font-title);
-    font-size: 1.5rem;
-    font-weight: 800;
-    color: var(--text-primary);
-  }
-
-  .desc {
-    font-size: 0.725rem;
-    color: var(--text-discreet);
-    letter-spacing: 0.5px;
-  }
+.hero-reveal {
+  position: relative; z-index: 3;
+  background: $blue; color: $glaze;
+  display: grid; grid-template-columns: 7fr 5fr; gap: clamp(24px, 4vw, 72px); align-items: end;
+  padding: clamp(40px, 8vh, 96px) var(--gut);
+  @media (max-width: 900px) { grid-template-columns: 1fr; align-content: end; }
+}
+:global(html.azu-motion .hero-reveal) { position: absolute; inset: 0; clip-path: inset(50% 50% 50% 50%); }
+.reveal-statement {
+  font-size: clamp(2.75rem, 7.4vw, 8.5rem); font-weight: 800; line-height: .88; letter-spacing: -0.045em;
+  font-variation-settings: 'wdth' 78; text-wrap: balance;
+}
+.reveal-side { display: flex; flex-direction: column; gap: 22px; align-items: flex-start;
+  p { font-size: clamp(1.0625rem, 1.3vw, 1.25rem); line-height: 1.5; color: #DCE4F5; max-width: 44ch; }
 }
 
-.signature-container {
-  width: 100%;
-  max-width: 320px;
-  opacity: 0.9;
+/* RIBBON */
+.ribbon { background: $gold; color: $ink; overflow: hidden; border-block: 2px solid $ink; padding: 18px 0; }
+.ribbon-track { display: flex; width: max-content; }
+.ribbon-item {
+  display: inline-flex; align-items: center; gap: clamp(20px, 3vw, 48px); padding-right: clamp(20px, 3vw, 48px);
+  font-size: clamp(2.5rem, 7vw, 7rem); font-weight: 800; letter-spacing: -0.04em; line-height: 1; font-variation-settings: 'wdth' 80;
+}
+.ribbon-mark { width: .7em; height: .7em; path { fill: $blue; } }
+
+/* WORKS */
+.works { padding: clamp(96px, 14vh, 180px) var(--gut) 96px; }
+.sec-title { font-size: clamp(3rem, 9vw, 10rem); font-weight: 800; line-height: .84; letter-spacing: -0.05em; color: $blue; font-variation-settings: 'wdth' 76; max-width: 11ch; }
+.work {
+  margin-top: clamp(96px, 16vh, 200px);
+  display: grid; grid-template-columns: 8fr 4fr; gap: clamp(24px, 4vw, 64px); align-items: center;
+  &--flip { grid-template-columns: 4fr 8fr; .work-wall { order: 2; } }
+  @media (max-width: 900px) { grid-template-columns: 1fr; &--flip { grid-template-columns: 1fr; .work-wall { order: 0; } } }
+}
+.work-wall { position: relative; }
+.work-tiles { width: 100%; }
+.work-window {
+  position: absolute; inset: 16.66% 12.5%;
+  background: $ink; overflow: hidden; box-shadow: 0 30px 60px -30px rgba(11,20,48,.6);
+  img { width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 50%; }
+}
+.covers { display: none; }
+:global(html.azu-motion .covers) {
+  position: absolute; inset: 0; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(5, 1fr);
+  perspective: 800px;
+}
+.cover {
+  background: $glaze; color: $blue; transform-origin: 50% 50%; box-shadow: inset 0 0 0 1px $grout;
+  &.inv { background: $blue; color: $glaze; }
+  svg { width: 100%; height: 100%; display: block; path { fill: currentColor; } }
+}
+.work-client { font-weight: 800; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: $blue; span { color: $muted; font-weight: 600; text-transform: none; letter-spacing: 0; } }
+.work-title { margin-top: 12px; font-size: clamp(1.75rem, 2.8vw, 2.75rem); font-weight: 750; line-height: 1; letter-spacing: -0.03em; text-wrap: balance; }
+.work-desc { margin-top: 16px; font-size: 1.0625rem; line-height: 1.55; color: $muted; max-width: 44ch; }
+.work-kpi { margin-top: 24px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; color: $blue; font-variation-settings: 'wdth' 75;
+  s { font-size: clamp(1.75rem, 3vw, 2.75rem); font-weight: 700; color: #9AA3BD; text-decoration-thickness: 3px; }
+  .kpi-num { font-size: clamp(3.5rem, 7vw, 7rem); font-weight: 800; line-height: .85; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+  small { width: 100%; font-size: 0.9375rem; font-weight: 600; letter-spacing: 0; color: $muted; font-variation-settings: 'wdth' 100; }
+}
+.work-tags { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 6px; li { padding: 5px 12px; border-radius: 999px; background: #E6EBF4; font-size: 0.875rem; font-weight: 600; color: $blue; } }
+.work-ask { display: inline-block; margin-top: 18px; font-weight: 700; color: $blue; text-decoration: underline; text-decoration-color: $gold; text-decoration-thickness: 3px; text-underline-offset: 5px; transition: color .2s; &:hover { color: $ink; } }
+
+.clients { margin-top: clamp(96px, 14vh, 160px); padding-top: 28px; border-top: 2px solid $grout; display: grid; grid-template-columns: 1fr 3fr; gap: 24px; align-items: center;
+  p { font-weight: 800; text-transform: uppercase; font-size: 0.9375rem; color: $blue; }
+  ul { display: flex; flex-wrap: wrap; gap: 28px 48px; align-items: center; }
+  img { height: 26px; width: auto; filter: grayscale(1); opacity: .7; transition: opacity .3s, filter .3s; &:hover { opacity: 1; filter: none; } }
+  @media (max-width: 767px) { grid-template-columns: 1fr; }
 }
 
-.svg-signature {
-  width: 100%;
-  height: auto;
-  overflow: visible;
-
-  .sig-path {
-    stroke-dasharray: 600;
-    stroke-dashoffset: 600;
-    animation: drawSignature 2.2s cubic-bezier(0.42, 0, 0.58, 1) forwards 0.4s;
-  }
+/* SYSTEM */
+.system { background: $blue; color: $glaze; padding: clamp(96px, 14vh, 180px) var(--gut); }
+.system-head { display: grid; grid-template-columns: 7fr 5fr; gap: 48px; align-items: end;
+  h2 { font-size: clamp(2.75rem, 7.6vw, 8.5rem); font-weight: 800; line-height: .84; letter-spacing: -0.05em; font-variation-settings: 'wdth' 76; }
+  p { font-size: 1.1875rem; line-height: 1.55; color: #DCE4F5; max-width: 42ch; }
+  @media (max-width: 900px) { grid-template-columns: 1fr; }
+}
+.mods { margin-top: 72px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; background: rgba(245,247,250,.25); border: 2px solid rgba(245,247,250,.25);
+  @media (max-width: 900px) { grid-template-columns: repeat(2, 1fr); }
+}
+.mod { position: relative; aspect-ratio: 1; background: $blue; padding: clamp(16px, 2vw, 28px); display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;
+  dd, dt { position: relative; z-index: 1; }
+  dd { font-size: clamp(2.25rem, 5.4vw, 5.5rem); font-weight: 800; line-height: .88; letter-spacing: -0.045em; font-variation-settings: 'wdth' 75; overflow-wrap: anywhere; }
+  dt { font-size: 1rem; line-height: 1.35; color: #DCE4F5; strong { display: block; font-size: 0.8125rem; letter-spacing: 0.06em; color: $gold; } }
+}
+.mod-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); opacity: .16; }
+.mod-tile { svg { width: 100%; height: 100%; display: block; path { fill: $glaze; } } &.on svg path { fill: $gold; } }
+.system-sub { margin-top: clamp(96px, 14vh, 160px); font-size: clamp(2.25rem, 5.4vw, 5.5rem); font-weight: 800; line-height: .9; letter-spacing: -0.04em; font-variation-settings: 'wdth' 80; }
+.plays { margin-top: 56px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; @media (max-width: 900px) { grid-template-columns: 1fr; } }
+.play {
+  .play-mark { width: clamp(88px, 9vw, 140px); height: clamp(88px, 9vw, 140px); background: $glaze; margin-bottom: 28px; path { fill: $blue; } }
+  &:nth-child(2) .play-mark { background: $gold; path { fill: $ink; } }
+  h3 { font-size: 1.75rem; font-weight: 750; letter-spacing: -0.025em; margin-bottom: 10px; }
+  p { font-size: 1.0625rem; line-height: 1.55; color: #DCE4F5; max-width: 40ch; }
 }
 
-@keyframes drawSignature {
-  to {
-    stroke-dashoffset: 0;
-  }
+/* ABOUT */
+.about { padding: clamp(96px, 14vh, 180px) var(--gut);
+  h2 { font-size: clamp(2.75rem, 7.4vw, 8rem); font-weight: 800; line-height: .86; letter-spacing: -0.05em; color: $blue; font-variation-settings: 'wdth' 76; max-width: 14ch; }
+}
+.about-intro { margin: 48px 0 0 auto; max-width: 30ch; font-size: clamp(1.75rem, 3.2vw, 3.25rem); font-weight: 650; line-height: 1.12; letter-spacing: -0.025em; color: $ink; }
+.about-steps { margin-top: 96px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: $grout; border: 2px solid $grout;
+  li { background: $glaze; padding: 32px 28px 36px; }
+  svg { width: 56px; height: 56px; margin-bottom: 20px; path { fill: $blue; } }
+  h3 { font-size: 1.5rem; font-weight: 750; letter-spacing: -0.02em; color: $blue; margin-bottom: 10px; }
+  p { font-size: 1.0625rem; line-height: 1.55; color: $muted; }
+  @media (max-width: 900px) { grid-template-columns: 1fr; }
 }
 
-.hero-right-col {
-  grid-column: span 6;
-  padding-left: var(--space-48);
-
-  @include respond-to(mobile) {
-    grid-column: span 12;
-    padding-left: 0;
-    margin-top: var(--space-16);
-  }
-
-  .bio-paragraph {
-    font-family: var(--font-code);
-    font-size: 0.8125rem;
-    line-height: 1.6;
-    color: var(--text-secondary);
-    max-width: 420px;
-    letter-spacing: 0.25px;
-  }
+/* CONTACT */
+.contact { position: relative; contain: layout paint; min-height: 100svh; display: grid; place-items: center; padding: 96px var(--gut); overflow: hidden; background: $grout; }
+.contact-canvas { position: absolute; inset: 0; }
+.contact-block {
+  position: relative; z-index: 1; width: min(100%, 1040px);
+  background: $glaze; padding: clamp(28px, 4vw, 64px); display: flex; flex-direction: column; gap: 18px;
+  box-shadow: 0 40px 80px -40px rgba(11,20,48,.55);
+  h2 { font-size: clamp(2.25rem, 5.6vw, 5.75rem); font-weight: 800; line-height: .9; letter-spacing: -0.045em; color: $ink; font-variation-settings: 'wdth' 78; text-wrap: balance; em { color: $blue; } }
+  p { font-size: 1.125rem; line-height: 1.5; color: $muted; max-width: 56ch; }
 }
-
-.hero-bottom-statement {
-  grid-column: span 12;
-  margin-top: var(--space-64);
-
-  h2 {
-    font-family: var(--font-title);
-    font-size: 6vw;
-    font-weight: 900;
-    line-height: 0.9;
-    color: var(--text-primary);
-    text-transform: uppercase;
-    letter-spacing: -2px;
-
-    @include respond-to(mobile) {
-      font-size: 10vw;
-      letter-spacing: -1px;
-    }
-
-    .highlight {
-      color: var(--color-primary-hover);
-      text-shadow: var(--glow-primary);
-    }
-  }
-}
-
-.hero-scroll-indicator {
-  margin-top: var(--space-48);
-  display: flex;
-  justify-content: flex-start;
-
-  .explore-link {
-    font-size: 0.725rem;
-    font-weight: 700;
-    color: var(--text-discreet);
-    letter-spacing: 1px;
-    border: 1px dotted transparent;
-    padding: 6px 12px;
-
-    &:hover {
-      color: var(--color-primary);
-      border-color: var(--color-primary);
-    }
-  }
-}
-
-// 02 SELECTED WORK SECTION (Asymmetrical Grid)
-.section-work {
-  display: flex;
-  flex-direction: column;
-}
-
-.asymmetric-work-grid {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: var(--space-128) var(--space-48);
-  margin: 0 auto var(--space-96) auto;
-  max-width: 1200px;
-  width: 100%;
-
-  @include respond-to(mobile) {
-    grid-template-columns: 1fr;
-    gap: var(--space-64);
-    margin-bottom: var(--space-64);
-  }
-}
-
-// Spans for asymmetrical columns
-.project-span-8 {
-  grid-column: span 8;
-  @include respond-to(mobile) { grid-column: span 1; }
-}
-
-.project-span-7 {
-  grid-column: span 7;
-  @include respond-to(mobile) { grid-column: span 1; }
-}
-
-.project-span-6 {
-  grid-column: span 6;
-  @include respond-to(mobile) { grid-column: span 1; }
-}
-
-.project-span-5 {
-  grid-column: span 5;
-  @include respond-to(mobile) { grid-column: span 1; }
-}
-
-// Alignments for variable offsets
-.project-align-right {
-  justify-self: end;
-  width: 100%;
-}
-
-.project-align-left {
-  justify-self: start;
-  width: 100%;
-}
-
-.project-link-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-24);
-  width: 100%;
-}
-
-.project-canvas {
-  width: 100%;
-  aspect-ratio: 1.6 / 1;
-  background-color: var(--bg-secondary);
-  border: 1px dashed var(--border-color);
-  border-radius: var(--radius-card);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  overflow: hidden;
-  transition: border-color 0.3s, box-shadow 0.3s;
-
-  @include respond-to(mobile) {
-    aspect-ratio: 1.2 / 1;
-  }
-
-  &:hover {
-    border-color: var(--text-primary);
-    box-shadow: var(--shadow-soft);
-    
-    .logo-badge {
-      transform: scale(1.06);
-    }
-
-    .project-canvas-img {
-      transform: scale(1.05);
-    }
-  }
-
-  .project-canvas-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: transform 0.4s cubic-bezier(0.25, 1, 0.5, 1);
-
-    &.stf-img {
-      object-position: left center;
-    }
-  }
-
-  .canvas-tag {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    background: var(--bg-primary);
-    border: 1px dotted var(--border-color);
-    padding: 3px 8px;
-    font-size: 0.6rem;
-    color: var(--text-discreet);
-    text-transform: uppercase;
-    z-index: 5;
-  }
-
-  .canvas-kpi {
-    position: absolute;
-    bottom: 16px;
-    left: 16px;
-    background: var(--bg-primary);
-    border: 1px dotted var(--border-color);
-    padding: 3px 8px;
-    font-size: 0.6rem;
-    color: var(--color-success);
-    z-index: 5;
-  }
-
-  &.pelando-bg {
-    background: linear-gradient(135deg, #FF5E36 0%, #7C5CFF 100%);
-  }
-  
-  &.stf-bg {
-    background: linear-gradient(135deg, #1E3C72 0%, #2A5298 100%);
-  }
-  
-  &.institutions-bg {
-    background: linear-gradient(135deg, #0A192F 0%, #172A45 100%);
-  }
-  
-  &.bb-bg {
-    background: linear-gradient(135deg, #FEDF00 0%, #F1C40F 100%);
-  }
-
-  .logo-badge {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #ffffff;
-    font-weight: 900;
-    font-family: var(--font-title);
-    transition: transform 0.4s cubic-bezier(0.25, 1, 0.5, 1);
-    
-    &.pelando-logo {
-      font-size: 2.5rem;
-      letter-spacing: -1.5px;
-      .flame {
-        margin-right: 6px;
-        filter: drop-shadow(0 0 12px rgba(255, 94, 54, 0.6));
-      }
-    }
-    
-    &.stf-logo {
-      font-size: 3rem;
-      letter-spacing: -1.5px;
-      border-bottom: 2px solid rgba(255, 255, 255, 0.3);
-      padding-bottom: 4px;
-    }
-    
-    &.institutions-logo {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: var(--space-12);
-      font-size: 0.8rem;
-      text-transform: uppercase;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-      
-      span {
-        background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        padding: 4px 8px;
-        border-radius: 4px;
-        text-align: center;
-      }
-    }
-    
-    &.bb-logo {
-      color: #003399;
-      font-size: 1.75rem;
-      letter-spacing: -0.5px;
-      border: 2px solid #003399;
-      padding: 6px 14px;
-      border-radius: 4px;
-    }
-  }
-}
-
-.trusted-by-container {
-  margin-top: var(--space-96);
-  padding-top: var(--space-64);
-  border-top: 1px dashed var(--border-color);
-  text-align: center;
-  width: 100%;
-  max-width: 1200px;
-  margin-left: auto;
-  margin-right: auto;
-
-  .trusted-title {
-    display: block;
-    font-size: 0.65rem;
-    font-family: var(--font-code);
-    color: var(--text-discreet);
-    letter-spacing: 1.5px;
-    text-transform: uppercase;
-    margin-bottom: var(--space-48);
-  }
-
-  .logo-list {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-48) var(--space-64);
-    
-    @include respond-to(mobile) {
-      gap: var(--space-32);
-    }
-  }
-
-  .trusted-logo {
-    height: 28px;
-    width: auto;
-    object-fit: contain;
-    filter: grayscale(100%) opacity(0.35);
-    transition: all 0.3s cubic-bezier(0.25, 1, 0.5, 1);
-
-    &:hover {
-      filter: grayscale(0%) opacity(0.85);
-      transform: translateY(-2px);
-    }
-
-    @include respond-to(mobile) {
-      height: 22px;
-    }
-  }
-
-  .trusted-logo--light {
-    filter: grayscale(0%) opacity(0.35);
-  }
-}
-
-.project-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
-  padding: 0 var(--space-4);
-  text-align: left;
-}
-
-.project-title {
-  font-family: var(--font-title);
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: var(--text-primary);
-  line-height: 1.3;
-}
-
-.project-desc {
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  line-height: 1.5;
-  max-width: 600px;
-}
-
-.project-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-8);
-  margin-top: var(--space-4);
-
-  .tag {
-    font-size: 0.6rem;
-    font-family: var(--font-code);
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid var(--border-color);
-    padding: 3px 8px;
-    border-radius: var(--radius-tag);
-    color: var(--text-discreet);
-  }
-}
-
-.ask-link {
-  font-family: var(--font-code);
-  font-size: 0.65rem;
-  font-weight: 700;
-  color: var(--color-primary-hover);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding-top: var(--space-8);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.2s;
-  text-align: left;
-
-  &:hover {
-    color: var(--text-primary);
-    transform: translateX(4px);
-  }
-}
-
-// 03 SERVICES SECTION
-.section-services {
-  margin-left: -48px;
-  margin-right: -48px;
-  background-color: #ffffff;
-  color: #121218;
-  padding: var(--space-96) var(--space-48);
-  border-top: 1px solid #e2e2e9;
-  border-bottom: 1px solid #e2e2e9;
-  position: relative;
-  z-index: 10;
-  transition: background-color 0.3s, border-color 0.3s;
-
-  :root.light-theme & {
-    background-color: #0c0c10;
-    color: #f8f8fa;
-    border-color: #1c1c28;
-  }
-
-  @include respond-to(mobile) {
-    margin-left: -24px;
-    margin-right: -24px;
-    padding: var(--space-64) var(--space-24);
-  }
-}
-
-.services-wrapper {
-  max-width: 1100px;
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: 0.8fr 1.2fr 1fr;
-  gap: var(--space-64);
-  align-items: center;
-
-  @include respond-to(desktop) {
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-48);
-
-    .profile-stats-col {
-      grid-column: span 2;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-    }
-  }
-
-  @include respond-to(mobile) {
-    grid-template-columns: 1fr;
-    gap: var(--space-32);
-
-    .profile-stats-col {
-      grid-column: span 1;
-      grid-template-columns: 1fr;
-    }
-  }
-}
-
-.profile-photo-col {
-  display: flex;
-  justify-content: center;
-
-  .photo-container {
-    position: relative;
-    width: 200px;
-    height: 260px;
-    border-radius: 12px;
-    overflow: hidden;
-    background: #09090b;
-
-    .profile-img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-  }
-}
-
-.profile-text-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-
-  .services-num {
-    font-size: 0.725rem;
-    color: var(--color-primary);
-    font-weight: 700;
-    letter-spacing: 1px;
-    margin-bottom: var(--space-16);
-  }
-
-  .profile-title {
-    font-family: var(--font-title);
-    font-size: 2.75rem;
-    font-weight: 900;
-    line-height: 0.95;
-    letter-spacing: -1.5px;
-    color: #121218;
-    margin-bottom: var(--space-24);
-
-    :root.light-theme & {
-      color: #f8f8fa;
-    }
-
-    @include respond-to(mobile) {
-      font-size: 2rem;
-    }
-  }
-
-  .profile-desc {
-    font-size: 1rem;
-    line-height: 1.6;
-    color: #4b4b5c;
-
-    :root.light-theme & {
-      color: #b6b6c5;
-    }
-  }
-}
-
-.profile-stats-col {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-24);
-}
-
-.stat-item {
-  border-left: 2px solid #e2e2e9;
-  padding-left: var(--space-16);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-
-  :root.light-theme & {
-    border-left-color: #2a2a35;
-  }
-
-  .stat-val {
-    font-family: var(--font-title);
-    font-size: 1.5rem;
-    font-weight: 900;
-    color: #121218;
-
-    :root.light-theme & {
-      color: #f8f8fa;
-    }
-  }
-
-  .stat-lbl {
-    font-size: 0.65rem;
-    font-weight: 700;
-    color: var(--color-primary);
-    letter-spacing: 1px;
-    margin: 2px 0 4px;
-  }
-
-  .stat-sub {
-    font-size: 0.8125rem;
-    color: #6c6c80;
-
-    :root.light-theme & {
-      color: #7d7d90;
-    }
-  }
-}
-
-// 04 PLAYBOOKS SECTION
-.playbooks-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-32);
-
-  @include respond-to(mobile) {
-    grid-template-columns: 1fr;
-    gap: var(--space-24);
-  }
-}
-
-.playbook-card {
-  padding: var(--space-32) var(--space-24);
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-
-  .num {
-    font-size: 0.725rem;
-    color: var(--color-primary);
-    font-weight: 700;
-    margin-bottom: var(--space-24);
-  }
-
-  h3 {
-    font-family: var(--font-title);
-    font-size: 1.35rem;
-    font-weight: 800;
-    margin-bottom: var(--space-16);
-    color: var(--text-primary);
-  }
-
-  p {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-    line-height: 1.6;
-  }
-}
-
-// 05 ABOUT SECTION
-.about-story {
-  max-width: 720px;
-  margin: 0 auto;
-  text-align: left;
-
-  .story-title {
-    font-family: var(--font-title);
-    font-size: 2.75rem;
-    font-weight: 900;
-    line-height: 0.95;
-    letter-spacing: -1.5px;
-    color: var(--text-primary);
-    margin-bottom: var(--space-24);
-
-    @include respond-to(mobile) {
-      font-size: 2rem;
-    }
-  }
-
-  .story-intro {
-    font-size: 1.125rem;
-    line-height: 1.6;
-    color: var(--text-secondary);
-    margin-bottom: var(--space-48);
-  }
-}
-
-.story-timeline {
-  display: flex;
-  flex-direction: column;
-}
-
-.story-step {
-  display: flex;
-  gap: var(--space-32);
-
-  .step-marker {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-
-    .marker-dot {
-      width: 8px;
-      height: 8px;
-      background-color: var(--color-primary);
-      border-radius: 50%;
-      box-shadow: 0 0 10px var(--color-primary);
-    }
-
-    .marker-line {
-      flex: 1;
-      width: 1px;
-      background-color: var(--border-color);
-      margin: 8px 0;
-      min-height: 80px;
-    }
-  }
-
-  .step-content {
-    padding-bottom: var(--space-32);
-    
-    h3 {
-      font-family: var(--font-title);
-      font-size: 1.15rem;
-      font-weight: 800;
-      color: var(--text-primary);
-      margin-bottom: 8px;
-    }
-
-    p {
-      color: var(--text-secondary);
-      font-size: 0.875rem;
-      line-height: 1.6;
-    }
-  }
-}
-
-// 06 CONTACT SECTION
-.section-contact {
-  min-height: calc(100vh - 140px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.contact-box {
-  width: 100%;
-  max-width: 900px;
-  margin: 0 auto;
-  padding: var(--space-96) var(--space-48);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  
-  @include respond-to(mobile) {
-    padding: var(--space-48) var(--space-24);
-  }
-
-  .section-num {
-    font-size: 0.725rem;
-    color: var(--color-primary);
-    font-weight: 700;
-    letter-spacing: 1px;
-    margin-bottom: var(--space-24);
-  }
-
-  .contact-title {
-    font-family: var(--font-title);
-    font-size: 6vw;
-    font-weight: 900;
-    line-height: 0.9;
-    letter-spacing: -2px;
-    width: 100vw;
-    margin-left: calc(-50vw + 50%);
-    margin-right: calc(-50vw + 50%);
-    margin-bottom: var(--space-32);
-    text-transform: uppercase;
-    text-align: center;
-    display: block;
-
-    @include respond-to(mobile) {
-      font-size: 10vw;
-      letter-spacing: -1px;
-    }
-
-    .highlight {
-      color: var(--color-primary-hover);
-      text-shadow: var(--glow-primary);
-    }
-  }
-
-  .contact-desc {
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-    line-height: 1.6;
-    max-width: 440px;
-    margin-bottom: var(--space-48);
-  }
-}
-
-.email-container {
-  margin-bottom: var(--space-48);
-
-  .email-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-16);
-    background: rgba(124, 92, 255, 0.05);
-    border: 1px dotted var(--border-color);
-    padding: var(--space-16) var(--space-32);
-    border-radius: var(--radius-button);
-    transition: all 0.3s cubic-bezier(0.25, 1, 0.5, 1);
-
-    @include respond-to(mobile) {
-      padding: var(--space-12) var(--space-16);
-    }
-
-    .email-text {
-      font-family: var(--font-title);
-      font-size: 1.25rem;
-      font-weight: 800;
-      color: var(--color-primary-hover);
-      letter-spacing: -0.5px;
-
-      @include respond-to(mobile) {
-        font-size: 0.95rem;
-      }
-    }
-
-    .copy-badge {
-      color: var(--text-discreet);
-      display: flex;
-      align-items: center;
-    }
-
-    &:hover {
-      background: rgba(124, 92, 255, 0.1);
-      border-color: var(--color-primary);
-      transform: translateY(-2px);
-      box-shadow: 0 10px 25px rgba(124, 92, 255, 0.15);
-
-      .copy-badge {
-        color: var(--color-primary);
-      }
-    }
-
-    &:active {
-      transform: translateY(0);
-    }
-  }
-}
-
-.contact-details {
-  width: 100%;
-  border-top: 1px dotted var(--border-color);
-  padding-top: var(--space-32);
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-24);
-
-  @include respond-to(mobile) {
-    gap: var(--space-16);
-  }
-
-  .detail-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    
-    .lbl {
-      font-size: 0.6rem;
-      color: var(--text-discreet);
-      letter-spacing: 1px;
-      margin-bottom: 4px;
-    }
-
-    .val {
-      font-size: 0.8125rem;
-      font-weight: 700;
-      color: var(--text-primary);
-      
-      &.links a {
-        color: var(--color-primary-hover);
-        border-bottom: 1px dotted transparent;
-        
-        &:hover {
-          color: var(--text-primary);
-          border-color: var(--text-primary);
-        }
-      }
-    }
-  }
-}
+.contact-mail { font-size: clamp(1.5rem, 3.6vw, 3.5rem); font-weight: 800; letter-spacing: -0.03em; color: $blue; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: $gold; text-decoration-thickness: 5px; text-underline-offset: 8px; transition: color .2s; &:hover { color: $ink; } }
+.contact-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.contact-link { font-weight: 700; transition: color .2s; &:hover { color: $blue; } }
+.foot { padding: 28px var(--gut); font-size: 0.875rem; color: $muted; }
 </style>
