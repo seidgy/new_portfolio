@@ -66,21 +66,29 @@ onMounted(async () => {
     const stage = q('.hero-stage')[0] as HTMLElement
     const state = { mix: 1 }
     const tile = 36
-    const inset = (t = tile) => () => {
-      const r = stage.getBoundingClientRect()
-      const v = r.height / 2 - t / 2, hz = r.width / 2 - t / 2
-      return `inset(${v}px ${hz}px ${v}px ${hz}px)`
+    // the blue block is one box measured from the stage centre: it pops to a tile, then grows from there.
+    // Driving numbers (not clip-path strings) keeps every frame centred; tweening the strings mixed
+    // 4-value and browser-shortened 2-value insets and made the box jump to a corner.
+    const box = { pop: 0, grow: 0 }
+    const reveal = q('.hero-reveal')[0] as HTMLElement
+    const applyClip = () => {
+      const W = stage.clientWidth, H = stage.clientHeight
+      const half = (tile / 2) * box.pop
+      const hw = half + (W / 2 - half) * box.grow
+      const hh = half + (H / 2 - half) * box.grow
+      const v = Math.max(0, H / 2 - hh), hz = Math.max(0, W / 2 - hw)
+      reveal.style.clipPath = `inset(${v}px ${hz}px ${v}px ${hz}px)`
     }
+    applyClip()
     const statement = SplitText.create(q('.reveal-statement'), { type: 'words,lines', mask: 'lines' })
     const cue = q('.scroll-cue')
-    const reveal = q('.hero-reveal')
 
     // one authored sequence, played (not scrubbed) by the first scroll
     const intro = gsap.timeline({ paused: true })
       .to(cue, { autoAlpha: 0, y: 24, duration: 0.3, ease: 'power2.in' }, 0)
       .to(state, { mix: 0, duration: 0.95, ease: 'power2.inOut', onUpdate: () => { heroMix.value = state.mix } }, 0)
-      .fromTo(reveal, { clipPath: inset(0) }, { clipPath: inset(), duration: 0.28, ease: 'back.out(2.2)', immediateRender: true }, 0.8)
-      .to(reveal, { clipPath: 'inset(0px 0px 0px 0px)', duration: 0.95, ease: 'expo.inOut' }, 1.12)
+      .fromTo(box, { pop: 0 }, { pop: 1, duration: 0.28, ease: 'back.out(2.2)', onUpdate: applyClip }, 0.8)
+      .fromTo(box, { grow: 0 }, { grow: 1, duration: 0.95, ease: 'expo.inOut', onUpdate: applyClip }, 1.12)
       .fromTo(statement.lines, { yPercent: 105 }, { yPercent: 0, duration: 0.9, stagger: 0.09, ease: 'expo.out' }, 1.72)
       .fromTo(q('.reveal-side > *'), { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, stagger: 0.08, ease: 'expo.out' }, 2.0)
       .call(() => lenis?.start(), [], 2.1)
@@ -186,6 +194,7 @@ onMounted(async () => {
 
     return () => {
       document.documentElement.classList.remove('azu-motion')
+      reveal.style.clipPath = ''
       if (tick) gsap.ticker.remove(tick)
       lenis?.destroy(); lenis = null
     }
