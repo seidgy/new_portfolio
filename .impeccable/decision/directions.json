@@ -1,0 +1,122 @@
+{
+  "title": "Escolha o mundo visual do amano.solutions",
+  "question": "A rolagem sorteou 'Cavalete de Cristal'. Mantenha, escolha uma alternativa ou role de novo.",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Cavalete de Cristal",
+      "kicker": "THE ROLL",
+      "lineage": "MASP, São Paulo: os cavaletes de vidro e concreto de Lina Bo Bardi e o vão vermelho da Paulista",
+      "thesis": "O portfólio como uma retrospectiva em um salão aberto: cada case é uma placa sobre um cavalete de vidro, sem paredes, e a etiqueta com os números fica nas costas. Recusa o 'grid de cards com hover'.",
+      "palette": ["#D0201A", "#1A1A18", "#C9C6BE", "#F2F1EC"],
+      "materials": ["concreto aparente", "vidro temperado", "vermelho MASP em vigas de página inteira", "etiquetas de museu em grotesca"],
+      "viewport": "Uma viga vermelha atravessa a largura da tela com SEIDGY AMANO em grotesca gigante, quebrada sobre ela; abaixo, o salão começa: o primeiro cavalete (Pelando) já aparece em perspectiva, e no canto um rótulo 'Pesquisa · Design · Engenharia · Estratégia'. Ação: e-mail fixo no canto, como a bilheteria.",
+      "risk": "Se o vermelho virar só detalhe, vira um site de galeria genérico; a viga precisa dominar páginas inteiras.",
+      "raised": [
+        { "from": "challenger-orizuru", "raise": "Uma única sequência numerada (01–n) corre numa coluna de margem rígida do topo ao contato, como as dobras de uma folha só." },
+        { "from": "challenger-segment", "raise": "Os KPIs (1.3★→4.7★, 60M+, 15+) são desenhados com as casas vazias visíveis: a ausência também é desenhada." },
+        { "from": "challenger-futurist", "raise": "Uma frase por seção em escala monumental, sem subtítulos competindo." }
+      ]
+    },
+    {
+      "id": "model-pick",
+      "kind": "pick",
+      "label": "Painel de Azulejos",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "Azulejos modulares de Athos Bulcão em Brasília",
+      "thesis": "Poucos módulos geométricos recombinados formam painéis inteiros: pensamento sistêmico tornado visível. Cada seção é um painel montado com os mesmos 4 azulejos.",
+      "palette": ["#0B3D91", "#F4F2EA", "#111111", "#E8B41C"],
+      "materials": ["azulejo esmaltado", "rejunte", "módulos rotacionados"],
+      "viewport": "A tela inteira é um painel de azulejos azul e branco que se reorganiza ao passar o mouse; o nome e a frase 'Da pesquisa ao código' ocupam um bloco de módulos lisos.",
+      "risk": "Pode soar decorativo/regional; e o padrão pode competir com os mockups dos cases."
+    },
+    {
+      "id": "challenger-wayfinding",
+      "kind": "challenger",
+      "catalogId": "wayfinding-cartography-signage-terminal-yellow-wayfinding",
+      "label": "Sinalização de Aeroporto",
+      "verdict": "competitive",
+      "lineage": "Faixas amarelas de sinalização de terminal",
+      "thesis": "Dois públicos, dois portões: o visitante escolhe 'Consultoria' ou 'Vaga' na primeira faixa e o site re-sinaliza o caminho.",
+      "palette": ["#FFC917", "#111111", "#FFFFFF"],
+      "materials": ["faixas suspensas", "pictogramas", "números de portão monumentais"],
+      "viewport": "Uma faixa amarela fixa no topo com 'Cases →  Sobre ↓  Contato ↗' e os cases como portões D1–D4 em escala monumental.",
+      "case": "Funde bem com os dois públicos (escolha de caminho) e ganha em clareza; perde em identificação, o público não se reconhece em aeroporto.",
+      "risk": "Pode parecer tema/fantasia se as faixas não forem a navegação real.",
+      "hero": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding.webp"
+    },
+    {
+      "id": "challenger-orizuru",
+      "kind": "challenger",
+      "catalogId": "paper-folds-pleats-deployable-orizuru-crane-sequence",
+      "label": "Tsuru de Washi",
+      "verdict": "declined",
+      "lineage": "Sequência de dobras de origami",
+      "palette": ["#D6382B", "#F3EBDD", "#1A1A1A"],
+      "materials": ["washi", "vincos"],
+      "case": "Perde nos dois eixos: líderes de produto não se reconhecem em origami.",
+      "kept": "Uma sequência numerada contínua numa coluna de margem rígida."
+    },
+    {
+      "id": "challenger-segment",
+      "kind": "challenger",
+      "catalogId": "signals-instruments-seven-segment-alarm-clock",
+      "label": "Display de 7 Segmentos",
+      "verdict": "declined",
+      "lineage": "Relógios e placares de LED",
+      "palette": ["#FF2A1A", "#0C0C0C"],
+      "materials": ["LED", "células apagadas"],
+      "case": "Perde nos dois eixos: vira gimmick retrô e repete o 'escuro + neon'.",
+      "kept": "Casas vazias desenhadas nos números."
+    },
+    {
+      "id": "challenger-futurist",
+      "kind": "challenger",
+      "catalogId": "design-canon-futurist-bolted-book",
+      "label": "Livro Futurista",
+      "verdict": "declined",
+      "lineage": "Livro parafusado futurista",
+      "palette": ["#EFE6D2", "#111111", "#C8261E"],
+      "materials": ["tipos de madeira", "parafusos"],
+      "case": "Perde nos dois eixos: papel creme e caos tipográfico atrapalham a leitura dos cases.",
+      "kept": "Uma frase por seção em escala monumental."
+    },
+    {
+      "id": "challenger-bricks",
+      "kind": "challenger",
+      "catalogId": "games-toys-physics-play-brick-build-instructions",
+      "label": "Manual de Montagem",
+      "verdict": "declined",
+      "lineage": "Manuais de blocos de montar",
+      "palette": ["#7EC8F2", "#E3000B", "#111111"],
+      "materials": ["setas", "grade de pinos"],
+      "case": "Perde nos dois eixos: infantiliza a senioridade.",
+      "kept": "Item ativo em destaque, os demais esmaecidos."
+    },
+    {
+      "id": "challenger-ink",
+      "kind": "challenger",
+      "catalogId": "medium-native-fluid-ink-basin",
+      "label": "Bacia de Suminagashi",
+      "verdict": "declined",
+      "lineage": "Marmorização com tinta",
+      "palette": ["#1E2A5A", "#F4F4F0"],
+      "materials": ["tinta sumi", "água"],
+      "case": "Perde nos dois eixos: bonito, mas não diz nada sobre produto.",
+      "kept": "O fundo responde ao ponteiro."
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "O padrão da categoria",
+    "thesis": "Portfólio de estúdio Awwwards: nome gigante em grotesca, fundo escuro granulado, cases full-bleed, executado com perfeição.",
+    "palette": ["#0A0A0A", "#F5F5F5", "#9A9A9A"],
+    "materials": ["grotesca gigante", "grão", "imagens full-bleed"],
+    "viewport": "Nome em largura total sobre fundo escuro com grão, metadados em 4 colunas pequenas.",
+    "risk": "É exatamente o que as referências já fazem; diferenciação baixa."
+  }
+}
