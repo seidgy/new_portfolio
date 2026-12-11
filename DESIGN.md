@@ -23,8 +23,8 @@ Text on blue uses `#DCE4F5` for body copy. Gold is never body text on glaze.
 
 Bricolage Grotesque (variable: `opsz`, `wdth` 75–100, `wght` 300–800), loaded in `nuxt.config.ts`.
 
-- Display: 800, `wdth` 76–80, line-height .84–.9, tracking −0.045 to −0.05em. Clamp from ~2.75rem to 8.5–10rem.
-- Titles: 750, tracking −0.03em.
+- Display: 800, `wdth` 76–80, line-height .94 (the floor for any text), tracking −0.025em (the floor: never tighter, or the heavy condensed letters touch). Clamp from ~2.75rem to 8.5–10rem.
+- Titles: 750, tracking −0.025em.
 - Body: 400, 1.0625–1.1875rem, line-height 1.5–1.55, measure 40–56ch.
 - Numbers: `tabular-nums` so count-ups don't jitter.
 
@@ -49,6 +49,10 @@ GSAP + ScrollTrigger + SplitText, with Lenis smooth scroll driven by the GSAP ti
 4. **Stats.** A 4×4 tile grid is laid in random order, then the figure lands.
 5. **About.** The intro paragraph darkens word by word with scroll.
 6. **Contact.** The glaze block opens from its centre over a live tile field.
+
+7. **Menu hover (desktop).** Behind each link, a 5×2 patch of the hero's quiet field (white and light-grey tiles, grey motifs, grout lines) scales and turns in from a quarter (−90°), diagonal by diagonal, 40ms apart. The label stays ink, so legibility never changes. On leave the tiles turn out in reverse. `:focus-visible` gets the same treatment. With reduced motion the tiles appear without turning.
+
+Brand assets: the `amano.` wordmark in glaze blue with a gold dot (`logo.svg`), and on blue in glaze with a gold dot (`logo-ng.svg`). The favicon (`favicon.svg`/`.ico`, `apple-touch-icon.png`) is a blue tile with the glaze quarter disc and the gold dot. `og-share.jpg` is 1200×630: the full-contrast tile field with a blue block carrying the logo and the statement in Bricolage. `theme-color` is `#0E3A8C`.
 
 Rules:
 - All scroll motion lives inside `gsap.matchMedia('(prefers-reduced-motion: no-preference)')`, which also adds `html.azu-motion`. Hidden starting states are scoped to that class, so without JS or with reduced motion every piece of content renders in its final state, with no pin and no Lenis.

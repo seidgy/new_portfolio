@@ -29,13 +29,16 @@ export default defineNuxtConfig({
         { name: 'og:image', content: '/images/og-share.jpg' },
         { name: 'og:type', content: 'website' },
         { name: 'og:url', content: 'https://amano.solutions/' },
+        { name: 'theme-color', content: '#0E3A8C' },
         { name: 'twitter:card', content: 'summary_large_image' },
         { name: 'twitter:image', content: '/images/og-share.jpg' },
         { name: 'twitter:title', content: 'Seidgy Amano | Product Consultant & UX Engineer' },
         { name: 'twitter:description', content: 'Product Consultant combining systems-thinking with deep craft in design, UX research, strategy, and engineering to build high-impact digital products.' },
       ],
       link: [
-        { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
+        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico', sizes: '48x48' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,300..800&display=swap' }
